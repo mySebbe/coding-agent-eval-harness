@@ -1,0 +1,8 @@
+name: demo-yaml
+tasks:
+  - name: print hello
+    commands:
+      - args: ["python", "-c", "print('hello agent')"]
+    expect:
+      exit_code: 0
+      stdout_contains: ["hello agent"]

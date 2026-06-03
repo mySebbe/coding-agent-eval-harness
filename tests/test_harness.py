@@ -1,0 +1,163 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from coding_agent_eval_harness.harness import load_fixture, run_fixture
+
+
+class EvalHarnessTest(unittest.TestCase):
+    def test_load_fixture_accepts_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "demo",
+                        "tasks": [
+                            {
+                                "name": "writes file",
+                                "commands": [
+                                    {
+                                        "args": [
+                                            sys.executable,
+                                            "-c",
+                                            "from pathlib import Path; Path('done.txt').write_text('ok')",
+                                        ]
+                                    }
+                                ],
+                                "expect": {"files": ["done.txt"], "exit_code": 0},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            loaded = load_fixture(fixture)
+
+        self.assertEqual(loaded.name, "demo")
+        self.assertEqual(loaded.tasks[0].name, "writes file")
+
+    def test_load_fixture_accepts_simple_yaml(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.yaml"
+            fixture.write_text(
+                """
+name: yaml-demo
+tasks:
+  - name: ok
+    commands:
+      - args: ["python", "-c", "print('ready')"]
+    expect:
+      exit_code: 0
+      stdout_contains: ["ready"]
+""".strip(),
+                encoding="utf-8",
+            )
+
+            loaded = load_fixture(fixture)
+
+        self.assertEqual(loaded.name, "yaml-demo")
+        self.assertEqual(loaded.tasks[0].expect["stdout_contains"], ["ready"])
+
+    def test_run_fixture_scores_expected_files_exit_code_and_stdout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "demo",
+                        "tasks": [
+                            {
+                                "name": "good",
+                                "commands": [
+                                    {
+                                        "args": [
+                                            sys.executable,
+                                            "-c",
+                                            "from pathlib import Path; Path('done.txt').write_text('ok'); print('success')",
+                                        ]
+                                    }
+                                ],
+                                "expect": {
+                                    "files": ["done.txt"],
+                                    "exit_code": 0,
+                                    "stdout_contains": ["success"],
+                                },
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = run_fixture(fixture)
+
+        self.assertEqual(result.passed, 1)
+        self.assertEqual(result.failed, 0)
+        self.assertEqual(result.tasks[0].score, 3)
+        self.assertTrue(result.tasks[0].passed)
+
+    def test_run_fixture_reports_failures_without_network(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "demo",
+                        "tasks": [
+                            {
+                                "name": "bad",
+                                "commands": [{"args": [sys.executable, "-c", "print('no file')"]}],
+                                "expect": {"files": ["missing.txt"], "exit_code": 0},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = run_fixture(fixture)
+
+        self.assertEqual(result.passed, 0)
+        self.assertEqual(result.failed, 1)
+        self.assertIn("missing.txt", " ".join(result.tasks[0].failures))
+
+    def test_cli_outputs_json_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "demo",
+                        "tasks": [
+                            {
+                                "name": "ok",
+                                "commands": [{"args": [sys.executable, "-c", "print('ready')"]}],
+                                "expect": {"exit_code": 0, "stdout_contains": ["ready"]},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [sys.executable, "-m", "coding_agent_eval_harness", str(fixture), "--json"],
+                check=True,
+                text=True,
+                capture_output=True,
+            )
+
+        parsed = json.loads(result.stdout)
+        self.assertEqual(parsed["passed"], 1)
+        self.assertEqual(parsed["failed"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
