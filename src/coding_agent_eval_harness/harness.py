@@ -164,17 +164,25 @@ def _run_task(task: FixtureTask, source: Path | None, keep_workdir: bool) -> Tas
                 exit_code = 2
                 stderr_parts.append("Command is missing non-empty args list.")
                 break
-            completed = subprocess.run(
-                [str(arg) for arg in args],
-                cwd=workdir / str(command.get("cwd", ".")),
-                text=True,
-                capture_output=True,
-                timeout=int(command.get("timeout", 30)),
-            )
-            stdout_parts.append(completed.stdout)
-            stderr_parts.append(completed.stderr)
-            exit_code = completed.returncode
-            if completed.returncode != 0:
+            timeout = int(command.get("timeout", 30))
+            try:
+                completed = subprocess.run(
+                    [str(arg) for arg in args],
+                    cwd=workdir / str(command.get("cwd", ".")),
+                    text=True,
+                    capture_output=True,
+                    timeout=timeout,
+                )
+                stdout_parts.append(completed.stdout)
+                stderr_parts.append(completed.stderr)
+                exit_code = completed.returncode
+                if completed.returncode != 0:
+                    break
+            except subprocess.TimeoutExpired as exc:
+                exit_code = 124
+                stdout_parts.append(_coerce_output(exc.stdout))
+                stderr_parts.append(_coerce_output(exc.stderr))
+                stderr_parts.append(f"Command timed out after {timeout} seconds.")
                 break
         if keep_workdir:
             saved = Path.cwd() / f"{task.name.replace(' ', '-')}-workdir"
@@ -182,6 +190,14 @@ def _run_task(task: FixtureTask, source: Path | None, keep_workdir: bool) -> Tas
                 shutil.rmtree(saved)
             shutil.copytree(workdir, saved)
         return _score_task(task, workdir, exit_code, "".join(stdout_parts), "".join(stderr_parts))
+
+
+def _coerce_output(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value
 
 
 def _score_task(task: FixtureTask, workdir: Path, exit_code: int, stdout: str, stderr: str) -> TaskResult:
@@ -207,6 +223,12 @@ def _score_task(task: FixtureTask, workdir: Path, exit_code: int, stdout: str, s
             score += 1
         else:
             failures.append(f"stdout did not contain: {substring}")
+    for substring in expect.get("stderr_contains", []):
+        max_score += 1
+        if str(substring) in stderr:
+            score += 1
+        else:
+            failures.append(f"stderr did not contain: {substring}")
     passed = not failures
     return TaskResult(task.name, passed, score, max_score, exit_code, stdout, stderr, failures)
 
