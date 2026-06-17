@@ -4,6 +4,11 @@
 
 Fixture files can be JSON or simple YAML. Each task runs commands in a temporary work directory, then scores expected exit codes, files, and stdout substrings.
 
+## 0.1.1 Highlights
+
+- Timed-out commands are now recorded as deterministic task failures with exit code 124.
+- Fixtures can assert `stderr_contains` for tools that report diagnostics on stderr.
+
 ## JSON Fixture Example
 
 ```json

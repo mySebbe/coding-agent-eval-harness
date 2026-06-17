@@ -8,6 +8,12 @@ The format is based on Keep a Changelog, and this project uses semantic versioni
 
 - No unreleased changes yet.
 
+## [0.1.1] - 2026-06-17
+
+- Converted command timeouts into deterministic task results instead of harness crashes.
+- Added `stderr_contains` expectations for fixture scoring.
+- Fixed GitHub Actions workflow pins to supported action versions.
+
 ## [0.1.0] - 2026-06-03
 
 - Initial open-source release with CLI, examples, tests, GitHub workflows, security policy, and contributor docs.

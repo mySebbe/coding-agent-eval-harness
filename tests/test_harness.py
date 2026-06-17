@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -128,6 +129,68 @@ tasks:
         self.assertEqual(result.failed, 1)
         self.assertIn("missing.txt", " ".join(result.tasks[0].failures))
 
+    def test_run_fixture_scores_stderr_contains(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "demo",
+                        "tasks": [
+                            {
+                                "name": "stderr",
+                                "commands": [
+                                    {
+                                        "args": [
+                                            sys.executable,
+                                            "-c",
+                                            "import sys; print('warn', file=sys.stderr)",
+                                        ]
+                                    }
+                                ],
+                                "expect": {"exit_code": 0, "stderr_contains": ["warn"]},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = run_fixture(fixture)
+
+        self.assertEqual(result.passed, 1)
+        self.assertEqual(result.tasks[0].score, 2)
+
+    def test_run_fixture_reports_timeout_as_task_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "demo",
+                        "tasks": [
+                            {
+                                "name": "timeout",
+                                "commands": [
+                                    {
+                                        "args": [sys.executable, "-c", "import time; time.sleep(2)"],
+                                        "timeout": 1,
+                                    }
+                                ],
+                                "expect": {"exit_code": 0},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = run_fixture(fixture)
+
+        self.assertEqual(result.failed, 1)
+        self.assertEqual(result.tasks[0].exit_code, 124)
+        self.assertIn("timed out", result.tasks[0].stderr)
+
     def test_cli_outputs_json_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
             fixture = Path(tmp) / "fixture.json"
@@ -147,11 +210,14 @@ tasks:
                 encoding="utf-8",
             )
 
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
             result = subprocess.run(
                 [sys.executable, "-m", "coding_agent_eval_harness", str(fixture), "--json"],
                 check=True,
                 text=True,
                 capture_output=True,
+                env=env,
             )
 
         parsed = json.loads(result.stdout)
