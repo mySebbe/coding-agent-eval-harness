@@ -161,6 +161,62 @@ tasks:
         self.assertEqual(result.passed, 1)
         self.assertEqual(result.tasks[0].score, 2)
 
+    def test_run_fixture_scores_file_contains_assertions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "demo",
+                        "tasks": [
+                            {
+                                "name": "writes expected content",
+                                "commands": [
+                                    {
+                                        "args": [
+                                            sys.executable,
+                                            "-c",
+                                            "from pathlib import Path; Path('report.md').write_text('# Result\\nstatus: ok\\n')",
+                                        ]
+                                    }
+                                ],
+                                "expect": {"file_contains": {"report.md": ["# Result", "status: ok"]}},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = run_fixture(fixture)
+
+        self.assertEqual(result.passed, 1)
+        self.assertEqual(result.tasks[0].score, 2)
+
+    def test_run_fixture_reports_missing_file_for_content_assertions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "demo",
+                        "tasks": [
+                            {
+                                "name": "missing content",
+                                "commands": [{"args": [sys.executable, "-c", "print('ready')"]}],
+                                "expect": {"file_contains": {"report.md": "status: ok"}},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = run_fixture(fixture)
+
+        self.assertEqual(result.failed, 1)
+        self.assertIn("Missing file for content assertion", result.tasks[0].failures[0])
+
     def test_run_fixture_reports_timeout_as_task_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             fixture = Path(tmp) / "fixture.json"
