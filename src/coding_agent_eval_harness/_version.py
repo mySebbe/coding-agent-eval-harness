@@ -8,4 +8,4 @@ _DISTRIBUTION_NAME = "coding-agent-eval-harness"
 try:
     __version__ = _distribution_version(_DISTRIBUTION_NAME)
 except PackageNotFoundError:
-    __version__ = "0.1.1"
+    __version__ = "0.1.2"

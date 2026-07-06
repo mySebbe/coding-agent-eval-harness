@@ -4,17 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "coding-agent-eval-harness"
-version = "0.1.1"
+version = "0.1.2"
 description = "Deterministic fixture runner for coding-agent evaluation tasks."
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "MIT"}
+license = "MIT"
 authors = [{name = "Coding Agent Eval Harness contributors"}]
 keywords = ["eval", "agent", "cli", "testing"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",
-  "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
 ]

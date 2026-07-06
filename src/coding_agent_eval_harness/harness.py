@@ -229,6 +229,21 @@ def _score_task(task: FixtureTask, workdir: Path, exit_code: int, stdout: str, s
             score += 1
         else:
             failures.append(f"stderr did not contain: {substring}")
+    file_contains = expect.get("file_contains", {})
+    if isinstance(file_contains, dict):
+        for relative_path, substrings in file_contains.items():
+            checks = substrings if isinstance(substrings, list) else [substrings]
+            file_path = workdir / str(relative_path)
+            for substring in checks:
+                max_score += 1
+                if not file_path.is_file():
+                    failures.append(f"Missing file for content assertion: {relative_path}")
+                    continue
+                content = file_path.read_text(encoding="utf-8", errors="replace")
+                if str(substring) in content:
+                    score += 1
+                else:
+                    failures.append(f"{relative_path} did not contain: {substring}")
     passed = not failures
     return TaskResult(task.name, passed, score, max_score, exit_code, stdout, stderr, failures)
 
