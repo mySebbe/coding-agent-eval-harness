@@ -3,12 +3,18 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from coding_agent_eval_harness.harness import load_fixture, run_fixture
+from coding_agent_eval_harness.harness import (
+    DEFAULT_TASK_TIMEOUT_SECONDS,
+    WorkspaceBoundaryError,
+    load_fixture,
+    run_fixture,
+)
 
 
 class EvalHarnessTest(unittest.TestCase):
@@ -230,7 +236,7 @@ tasks:
                                 "commands": [
                                     {
                                         "args": [sys.executable, "-c", "import time; time.sleep(2)"],
-                                        "timeout": 1,
+                                        "timeout": 0.1,
                                     }
                                 ],
                                 "expect": {"exit_code": 0},
@@ -245,7 +251,224 @@ tasks:
 
         self.assertEqual(result.failed, 1)
         self.assertEqual(result.tasks[0].exit_code, 124)
+        self.assertTrue(result.tasks[0].timed_out)
+        self.assertTrue(result.tasks[0].failures[0].startswith("TIMEOUT:"))
         self.assertIn("timed out", result.tasks[0].stderr)
+
+    def test_task_timeout_is_cumulative_across_commands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "demo",
+                        "tasks": [
+                            {
+                                "name": "cumulative timeout",
+                                "timeout": 0.2,
+                                "commands": [
+                                    {
+                                        "args": [
+                                            sys.executable,
+                                            "-c",
+                                            "import time; time.sleep(0.08)",
+                                        ]
+                                    },
+                                    {
+                                        "args": [
+                                            sys.executable,
+                                            "-c",
+                                            "import time; time.sleep(2)",
+                                        ]
+                                    },
+                                ],
+                                "expect": {"exit_code": 0},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = run_fixture(fixture)
+
+        self.assertEqual(result.failed, 1)
+        self.assertTrue(result.tasks[0].timed_out)
+        self.assertEqual(result.tasks[0].exit_code, 124)
+
+    def test_timeout_terminates_child_process_tree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "orphan-marker.txt"
+            child_code = (
+                "from pathlib import Path; import time; time.sleep(0.6); "
+                f"Path({str(marker)!r}).write_text('orphan', encoding='utf-8')"
+            )
+            parent_code = (
+                "import subprocess, sys, time\n"
+                f"subprocess.Popen([sys.executable, '-c', {child_code!r}])\n"
+                "time.sleep(5)\n"
+            )
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "process-tree",
+                        "tasks": [
+                            {
+                                "name": "tree timeout",
+                                "timeout": 0.15,
+                                "commands": [{"args": [sys.executable, "-c", parent_code]}],
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = run_fixture(fixture)
+            time.sleep(0.8)
+
+        self.assertTrue(result.tasks[0].timed_out)
+        self.assertFalse(marker.exists())
+
+    def test_default_task_timeout_is_positive(self):
+        self.assertGreater(DEFAULT_TASK_TIMEOUT_SECONDS, 0)
+
+    def test_cli_timeout_override_is_reported_in_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "demo",
+                        "tasks": [
+                            {
+                                "name": "cli timeout",
+                                "timeout": 5,
+                                "commands": [
+                                    {
+                                        "args": [
+                                            sys.executable,
+                                            "-c",
+                                            "import time; time.sleep(2)",
+                                        ]
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "coding_agent_eval_harness",
+                    str(fixture),
+                    "--timeout",
+                    "0.1",
+                    "--json",
+                ],
+                check=False,
+                text=True,
+                capture_output=True,
+                env=env,
+            )
+
+        parsed = json.loads(result.stdout)
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(parsed["tasks"][0]["timed_out"])
+        self.assertTrue(parsed["tasks"][0]["failures"][0].startswith("TIMEOUT:"))
+
+    def test_working_directory_created_by_prior_command_is_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "dynamic-cwd",
+                        "tasks": [
+                            {
+                                "name": "create cwd",
+                                "commands": [
+                                    {
+                                        "args": [
+                                            sys.executable,
+                                            "-c",
+                                            "from pathlib import Path; Path('nested').mkdir()",
+                                        ]
+                                    },
+                                    {
+                                        "cwd": "nested",
+                                        "args": [
+                                            sys.executable,
+                                            "-c",
+                                            "from pathlib import Path; Path('done.txt').write_text('ok')",
+                                        ],
+                                    },
+                                ],
+                                "expect": {"files": ["nested/done.txt"]},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = run_fixture(fixture)
+
+        self.assertEqual(result.passed, 1)
+
+    def test_rejects_command_working_directory_outside_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "unsafe-cwd",
+                        "tasks": [
+                            {
+                                "name": "escape",
+                                "commands": [
+                                    {
+                                        "cwd": str(Path(tmp).parent),
+                                        "args": [sys.executable, "-c", "print('must not run')"],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with self.assertRaises(WorkspaceBoundaryError):
+                run_fixture(fixture)
+
+    def test_rejects_expectation_path_outside_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixture = Path(tmp) / "fixture.json"
+            fixture.write_text(
+                json.dumps(
+                    {
+                        "name": "unsafe-expectation",
+                        "tasks": [
+                            {
+                                "name": "escape",
+                                "commands": [{"args": [sys.executable, "-c", "print('ok')"]}],
+                                "expect": {"files": ["..\\outside.txt"]},
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with self.assertRaises(WorkspaceBoundaryError):
+                run_fixture(fixture)
 
     def test_cli_outputs_json_summary(self):
         with tempfile.TemporaryDirectory() as tmp:

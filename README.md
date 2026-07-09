@@ -9,6 +9,34 @@ Fixture files can be JSON or simple YAML. Each task runs commands in a temporary
 - Fixtures can now assert file contents with `expect.file_contains`.
 - A single expected file may require one or many substrings, making generated reports and code edits easier to verify.
 
+## Execution Safety
+
+Each task has a finite execution budget. The default is 60 seconds per task, including all of its commands. Set a
+fixture-specific task budget with `timeout`, or override every task from the CLI with `--timeout`:
+
+```json
+{
+  "name": "bounded task",
+  "timeout": 30,
+  "commands": [
+    {"args": ["python", "-c", "print('ready')"]}
+  ],
+  "expect": {"exit_code": 0}
+}
+```
+
+```bash
+coding-agent-eval-harness fixture.json --timeout 10
+```
+
+The CLI value takes precedence over a task's fixture value. A command may still set its own shorter `timeout` as a
+legacy per-command cap. Timed-out tasks use exit code `124`, set `timed_out` in JSON output, and are labelled
+`TIMEOUT` in text output. Commands run without a shell in an isolated process group on POSIX or a Windows Job Object
+when available.
+
+Task `cwd` values and all paths under `expect.files` and `expect.file_contains` must remain relative to that task's
+temporary workspace. Absolute paths, parent traversal, and symlinks resolving outside the workspace are rejected.
+
 ## JSON Fixture Example
 
 ```json

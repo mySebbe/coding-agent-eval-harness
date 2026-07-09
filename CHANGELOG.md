@@ -6,7 +6,11 @@ The format is based on Keep a Changelog, and this project uses semantic versioni
 
 ## [Unreleased]
 
-- No unreleased changes yet.
+- Added a safe 60-second default execution timeout for each task, with task-level values and a `--timeout` CLI override.
+- Added distinct timeout reporting through `TaskResult.timed_out`, exit code `124`, JSON output, and text output.
+- Terminate timed-out process groups on POSIX and Windows Job Objects when the platform permits it.
+- Reject task working directories and expected file paths that leave the temporary fixture workspace.
+- Added bounded source copying and captured output to reduce accidental resource exhaustion.
 
 ## [0.1.2] - 2026-07-06
 
